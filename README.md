@@ -466,9 +466,9 @@ go test ./...
 ## Known gaps
 
 The repository does not yet include:
-- frontend API integration (the UI is currently static)
+- dedicated browser acceptance for account settings, admin final results, registration, and password recovery
 - a complete end-to-end university workflow beyond identity and authorization
-- a GitHub-hosted run of the new CI/GHCR workflows (local validation is documented)
+- a production-like deployment and recovery rehearsal
 - production deployment manifests
 - production TLS and secret-management configuration
 - external activation and password-reset notification delivery
@@ -488,3 +488,174 @@ no cloud Production deployment is configured.
 
 The [validation ledger](docs/infrastructure/validation-ledger.md) records commands,
 outcomes, limitations, and the complete changed-file inventory.
+
+## New release: DEV to QA to PROD-like
+
+Run these PowerShell commands from the repository root. Choose a **new** SemVer
+version and RC number; `0.1.1` and `rc.1` below are examples, not a claim that
+those versions have been prepared. Keep the source commit and all nine image
+digests fixed throughout one RC's QA and stable promotion. Use the
+[release policy](docs/infrastructure/release-versioning-policy.md),
+[QA runbook](docs/infrastructure/qa-deployment-runbook.md),
+[PROD-like runbook](docs/infrastructure/prodlike-deployment-runbook.md), and
+[stable release process](docs/releases/stable-release-process.md) for the gates
+behind these commands.
+
+### 1. Build and test the application in DEV
+
+Use the existing DEV stack and its prepared local inputs. Review and preserve
+Auth's local notification files before replacing that image; the controller
+refuses an unsafe replacement. Run the relevant application and browser tests
+before merging the source change to protected `main`.
+
+```powershell
+.\.infra-venv\Scripts\python.exe infrastructure/scripts/platformctl.py deploy --environment dev --mode build
+.\.infra-venv\Scripts\python.exe infrastructure/scripts/platformctl.py health --environment dev
+```
+
+### 2. Publish the exact source and prepare a release candidate
+
+A qualifying push to protected `main` runs CI and publishes immutable GHCR
+images. Verify that run's `publish` job succeeded. If publication needs a new
+manual run, use the same protected pipeline:
+
+```powershell
+gh workflow run publish-images.yml --ref main
+```
+
+For the successful publication run, record its run ID, attempt, exact `headSha`,
+and the two artifact URLs. Download its `image-manifest-<SHA>-<run ID>-<attempt>`
+artifact, including `image-manifest.json` and `images.env`, into
+`release-manifests/phase-4/<SHA>/`. Do not assemble those records from a
+different run or rebuild the images during promotion.
+
+```powershell
+$version = '0.1.1'
+$rcVersion = "${version}-rc.1"
+$source = '<published 40-character head SHA>'
+$runId = '<successful publication run ID>'
+$attempt = '1'
+$publicationDir = "release-manifests/phase-4/$source"
+gh run view $runId --json headSha,jobs
+gh api "repos/kavindacena99/University-Course-Management-System/actions/runs/$runId/artifacts" `
+  --jq '.artifacts[] | [.id, .name] | @tsv'
+gh run download $runId --name "image-manifest-$source-$runId-$attempt" --dir $publicationDir
+
+$publication = "$publicationDir/image-manifest.json"
+.\.infra-venv\Scripts\python.exe -B infrastructure/scripts/release_pipeline.py create-rc `
+  --version $rcVersion --publication $publication `
+  --manifest-artifact-url '<actual manifest artifact URL>' `
+  --evidence-artifact-url '<actual publication evidence artifact URL>'
+$rcManifest = "release-manifests/v$rcVersion/release-manifest.json"
+.\.infra-venv\Scripts\python.exe -B infrastructure/scripts/release_pipeline.py validate --manifest $rcManifest
+```
+
+Commit and review the RC manifest and `images.env`. `create-rc` does **not**
+create a Git tag or GitHub prerelease. For a new, reviewed RC only, verify that
+the tag is absent, then create an annotated tag at the manifest's tested source
+commit and attach the two RC assets. Never move or overwrite an existing tag.
+
+```powershell
+$candidate = Get-Content $rcManifest -Raw | ConvertFrom-Json
+git fetch --tags origin
+if (git tag --list "v$rcVersion") { throw "Local RC tag already exists" }
+$remoteTag = git ls-remote --tags origin "refs/tags/v$rcVersion"
+if ($LASTEXITCODE -ne 0) { throw "Could not verify remote RC tags" }
+if ($remoteTag) { throw "Remote RC tag already exists" }
+git tag -a "v$rcVersion" $candidate.source_commit -m "UCM release candidate v$rcVersion"
+git push origin "refs/tags/v$rcVersion"
+gh release create "v$rcVersion" $rcManifest "release-manifests/v$rcVersion/images.env" `
+  --prerelease --verify-tag --title "v$rcVersion" --notes 'Release candidate for QA; acceptance pending.'
+```
+
+### 3. Deploy the RC to QA and record acceptance
+
+The consolidated QA target uses `targetctl.ps1`; the older `platformctl.py`
+QA interface is for the legacy topology. Obtain separate owner runtime
+approval for the exact pinned Silo image and QA scope. If target data volumes
+already exist, run `start-support` and `backup` before `deploy`; the controller
+requires a verified external backup. Do not replace or delete existing data.
+
+```powershell
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action config -Environment qa -Release $rcManifest
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action preflight -Environment qa -Release $rcManifest
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action pull -Environment qa -Release $rcManifest
+```
+
+If QA target data volumes already exist, create the required backup now:
+
+```powershell
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action start-support -Environment qa -Release $rcManifest
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action backup -Environment qa -Release $rcManifest
+```
+
+Then deploy and check the RC:
+
+```powershell
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action deploy -Environment qa -Release $rcManifest
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action validate -Environment qa -Release $rcManifest
+```
+
+Run the full business and browser acceptance checks in the
+[QA checklist](docs/infrastructure/qa-validation-checklist.md). Record their
+actual results and verdict in `release-manifests/v<RC>/qa-validation.json` and
+review that evidence. There is no `tag-qa-pass` command: the RC tag identifies
+the candidate before QA; the QA report records whether it passed. A failed RC
+is retained. A source fix requires a new published image set and the next RC
+number.
+
+### 4. Promote the accepted RC to a stable artifact release
+
+Prepare and review a stable manifest in `release-manifests/v<version>/` with
+the **same source commit and nine digests** and a reference to the passed RC
+QA evidence. No CLI currently generates that stable manifest automatically.
+After it is merged to protected `main`, validate it, run a non-mutating dry
+run, inspect its package, and request publication. Approve the new run in the
+`stable-release` GitHub Environment. The workflow creates and verifies the
+stable tag and GitHub Release; do not create them by hand.
+
+```powershell
+$stableManifest = "release-manifests/v$version/release-manifest.json"
+.\.infra-venv\Scripts\python.exe -B infrastructure/scripts/release_pipeline.py validate --manifest $stableManifest
+gh workflow run release-stable.yml --ref main -f version=$version -f dry_run=true
+# Review the successful dry-run plan and release package before publication.
+gh workflow run release-stable.yml --ref main -f version=$version `
+  -f dry_run=false -f confirm_publish=$version
+```
+
+### 5. Deploy the stable image set to local PROD-like
+
+Stop QA first on this constrained Docker Desktop engine. Obtain separate owner
+runtime approval for the pinned Silo image in PROD-like. If PROD-like already
+has data volumes, run its `start-support` and `backup` actions before `deploy`.
+The target controller pulls the stable manifest's digest-pinned images; it does
+not rebuild them.
+
+```powershell
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action stop -Environment qa -Release $rcManifest
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action config -Environment prodlike -Release $stableManifest
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action preflight -Environment prodlike -Release $stableManifest
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action pull -Environment prodlike -Release $stableManifest
+```
+
+If PROD-like target data volumes already exist, create its required backup:
+
+```powershell
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action start-support -Environment prodlike -Release $stableManifest
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action backup -Environment prodlike -Release $stableManifest
+```
+
+Then deploy and check the stable image set:
+
+```powershell
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action deploy -Environment prodlike -Release $stableManifest
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action validate -Environment prodlike -Release $stableManifest
+powershell -NoProfile -File infrastructure/docker/targetctl.ps1 -Action status -Environment prodlike -Release $stableManifest
+```
+
+`validate` checks the target model, health, smoke responses, storage guard and
+SQL controls; it does not replace full business and browser acceptance. To
+stop a target while retaining its volumes, use `-Action stop` with that target's
+manifest. PROD-like is a local rehearsal. This repository has no configured
+live-production deployment command; stable artifact publication does not
+authorize production deployment.
