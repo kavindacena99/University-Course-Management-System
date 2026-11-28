@@ -1218,8 +1218,8 @@ def validate_environment(payload, environment=RELEASE_ENVIRONMENT):
     rules = payload.get('protection_rules')
     if not isinstance(rules, list) or not rules:
         raise ValueError('GitHub Environment has no protection rules. Configure '
-                         'Settings > Environments > ' + environment + ' with required '
-                         'reviewers, prevent self-review, and disable administrator bypass.')
+                         'Settings > Environments > ' + environment + ' with the repository '
+                         'owner as required reviewer and disable administrator bypass.')
     reviewers = []
     review_rule = None
     for rule in rules:
@@ -1237,14 +1237,20 @@ def validate_environment(payload, environment=RELEASE_ENVIRONMENT):
             raise ValueError('GitHub Environment reviewer metadata is invalid')
         if reviewer.get('type') not in ('User', 'Team') or not reviewer.get('reviewer'):
             raise ValueError('GitHub Environment reviewer metadata is invalid')
-    if review_rule.get('prevent_self_review') is not True:
-        raise ValueError('GitHub Environment must prevent self-review')
+    if review_rule.get('prevent_self_review') is not False:
+        raise ValueError('GitHub Environment must allow owner self-review under the selected release policy')
+    owner = REPOSITORY.split('/', 1)[0]
+    if not any(reviewer['type'] == 'User' and
+               isinstance(reviewer['reviewer'], dict) and
+               reviewer['reviewer'].get('login', '').lower() == owner.lower()
+               for reviewer in reviewers):
+        raise ValueError('GitHub Environment must include the repository owner as a required reviewer')
     if payload.get('can_admins_bypass') is not False:
         raise ValueError('GitHub Environment must disable administrator bypass of protection rules')
     return {
         'environment': environment,
         'required_reviewers': len(reviewers),
-        'prevent_self_review': True,
+        'prevent_self_review': False,
         'can_admins_bypass': False,
         'protection_rule_types': sorted(rule.get('type') for rule in rules),
     }

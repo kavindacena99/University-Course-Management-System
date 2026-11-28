@@ -472,20 +472,23 @@ class EnvironmentAndWorkflow(unittest.TestCase):
             'can_admins_bypass': False,
             'protection_rules': [{
                 'type': 'required_reviewers',
-                'prevent_self_review': True,
-                'reviewers': [{'type': 'User', 'reviewer': {'login': 'release-owner'}}],
+                'prevent_self_review': False,
+                'reviewers': [{'type': 'User', 'reviewer': {'login': 'kavindacena99'}}],
             }],
         }
         result = release_pipeline.validate_environment(payload)
         self.assertEqual(result['required_reviewers'], 1)
-        self.assertTrue(result['prevent_self_review'])
+        self.assertFalse(result['prevent_self_review'])
         self.assertFalse(result['can_admins_bypass'])
         for changed in (
                 dict(payload, name='other'),
                 dict(payload, can_admins_bypass=True),
                 dict(payload, protection_rules=[{
+                    'type': 'required_reviewers', 'prevent_self_review': True,
+                    'reviewers': [{'type': 'User', 'reviewer': {'login': 'kavindacena99'}}]}]),
+                dict(payload, protection_rules=[{
                     'type': 'required_reviewers', 'prevent_self_review': False,
-                    'reviewers': [{'type': 'User', 'reviewer': {'login': 'release-owner'}}]}]),
+                    'reviewers': [{'type': 'User', 'reviewer': {'login': 'someone-else'}}]}]),
                 dict(payload, protection_rules=[]),
                 dict(payload, protection_rules=[{'type': 'required_reviewers', 'reviewers': []}]),
                 dict(payload, protection_rules=[{'type': 'required_reviewers',
