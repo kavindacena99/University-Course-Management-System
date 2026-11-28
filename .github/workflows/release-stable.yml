@@ -168,7 +168,7 @@ jobs:
         run: >-
           python -B infrastructure/scripts/release_pipeline.py validate-request
           --version "$VERSION" --confirm "$CONFIRM" --publish
-      - name: Verify protected environment approval configuration
+      - name: Verify owner approval of this workflow run
         env:
           GH_TOKEN: ${{ secrets.RELEASE_ENVIRONMENT_TOKEN || secrets.GITHUB_TOKEN }}
         run: >-
