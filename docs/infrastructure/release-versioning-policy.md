@@ -18,3 +18,6 @@ states the enforceable release decisions:
 6. Review migration compatibility, backup, and the previous immutable
    manifest before image rollback; database migrations are not reversed
    automatically.
+7. Use the protected stable release workflow, not ad hoc tag or release
+   commands. See
+   [stable-release-process.md](../releases/stable-release-process.md).

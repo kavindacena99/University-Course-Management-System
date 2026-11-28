@@ -20,14 +20,14 @@
       "properties": {
         "workflow_run_id": {"type": "string", "pattern": "^[0-9]+$"},
         "workflow_url": {"type": "string", "format": "uri"},
-        "image_manifest_path": {"type": "string"},
+        "image_manifest_path": {"type": "string", "pattern": "^release-manifests/phase-4/[0-9a-f]{40}/image-manifest\\.json$"},
         "image_manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "manifest_artifact_url": {"type": "string", "format": "uri"},
         "evidence_artifact_url": {"type": "string", "format": "uri"},
         "published_at": {"type": "string", "format": "date-time"}
       }
     },
-    "images": {"type": "array", "minItems": 9, "maxItems": 9, "items": {"type": "object"}},
+    "images": {"type": "array", "minItems": 9, "maxItems": 9, "items": {"$ref": "#/$defs/image"}},
     "qa_validation": {
       "type": "object",
       "additionalProperties": false,
@@ -38,5 +38,49 @@
       }
     },
     "created_at": {"type": "string", "format": "date-time"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"channel": {"const": "stable"}}, "required": ["channel"]},
+      "then": {
+        "properties": {
+          "rc_number": {"type": "null"},
+          "qa_validation": {
+            "properties": {
+              "status": {"const": "passed"},
+              "reference": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"channel": {"const": "rc"}}, "required": ["channel"]},
+      "then": {"properties": {"rc_number": {"type": "integer", "minimum": 1}}}
+    }
+  ],
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:(?!0{64}$)[0-9a-f]{64}$"},
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["service", "image", "tag", "digest", "runtime_digest", "platforms", "build_status", "scan_status", "registry_scan_status", "pull_status", "attestations", "signed_attestation", "sbom_reference", "provenance_reference"],
+      "properties": {
+        "service": {"enum": ["auth", "user", "course", "enrollment", "assessment", "analytics", "frontend", "gateway", "assessment-minio-init"]},
+        "image": {"type": "string", "pattern": "^ghcr\\.io/kavindacena99/university-course-management-system/[a-z-]+$"},
+        "tag": {"type": "string", "pattern": "^sha-[0-9a-f]{40}$"},
+        "digest": {"$ref": "#/$defs/digest"},
+        "runtime_digest": {"$ref": "#/$defs/digest"},
+        "platforms": {"const": ["linux/amd64"]},
+        "build_status": {"const": "success"},
+        "scan_status": {"const": "passed"},
+        "registry_scan_status": {"const": "passed"},
+        "pull_status": {"const": "passed"},
+        "attestations": {"type": "object", "minProperties": 2, "additionalProperties": {"$ref": "#/$defs/digest"}},
+        "signed_attestation": {"const": false},
+        "sbom_reference": {"type": "string", "pattern": "^ghcr\\.io/kavindacena99/university-course-management-system/[a-z-]+@sha256:[0-9a-f]{64}$"},
+        "provenance_reference": {"type": "string", "pattern": "^ghcr\\.io/kavindacena99/university-course-management-system/[a-z-]+@sha256:[0-9a-f]{64}$"}
+      }
+    }
   }
 }

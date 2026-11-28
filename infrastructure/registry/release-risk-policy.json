@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "repository": "kavindacena99/University-Course-Management-System",
+  "artifact_publication": {
+    "requires_risk_acceptance": false,
+    "rationale": "Stable artifact publication reuses the nine already-published, scanned, immutable application images. It does not rebuild, retag, republish, start, or deploy any image. The Phase 4 publication approval and the RC3 QA verdict cover this artifact-only scope. Every known limitation is disclosed in the release notes. Any production deployment remains a separate approval and is not performed by this workflow.",
+    "required_disclosures": [
+      "silo_cve_2026_39414",
+      "unsigned_attestations",
+      "isolated_local_qa_only",
+      "incomplete_browser_and_recovery_coverage",
+      "later_main_changes_outside_rc3",
+      "not_production_deployment"
+    ]
+  },
+  "production_deployment": {
+    "requires_risk_acceptance": true,
+    "acceptance_path": "release-manifests/v{version}/risk-acceptance.json",
+    "required_scope": "production_deployment",
+    "required_reviewer": "repository owner",
+    "note": "Stable artifact publication never authorizes deployment. A separate deployment approval must provide a named, time-bounded risk-acceptance record for the exact source commit and nine image digests before any production deployment."
+  },
+  "known_risks": [
+    {
+      "id": "silo_cve_2026_39414",
+      "severity": "HIGH",
+      "scope": "supporting-object-storage-runtime",
+      "status": "owner-approved-local-only",
+      "owner": "Kavinda Supun Dissanayake (kavindacena99)",
+      "evidence": "infrastructure/registry/publication-policy.json#evidence.storage; docs/infrastructure/remediation-object-storage-security.md",
+      "review_by": "2026-12-28",
+      "disclosure": "The pinned Silo supporting image retains raw HIGH CVE-2026-39414. Exact-digest local runtime approval and the mandatory S3 Select guard remain in force. This stable artifact publication does not deploy or authorize production runtime use."
+    },
+    {
+      "id": "unsigned_attestations",
+      "severity": "INFO",
+      "scope": "all-nine-application-images",
+      "status": "recorded",
+      "owner": null,
+      "evidence": "release-manifests/phase-4/91f53ba8b3b68c74b4de99c70baa20639102c181/image-manifest.json",
+      "review_by": null,
+      "disclosure": "BuildKit SPDX and SLSA attestation statements are referenced by digest, but signed_attestation is false for every image. These artifacts are not cryptographically signed and must not be described as signed."
+    },
+    {
+      "id": "isolated_local_qa_only",
+      "severity": "INFO",
+      "scope": "release-acceptance",
+      "status": "recorded",
+      "owner": null,
+      "evidence": "release-manifests/v0.1.0-rc.3/qa-validation.json",
+      "review_by": null,
+      "disclosure": "RC3 QA was completed in an isolated local QA environment. It does not establish public production readiness, and production-like deployment and recovery rehearsal were not completed."
+    },
+    {
+      "id": "incomplete_browser_and_recovery_coverage",
+      "severity": "INFO",
+      "scope": "release-acceptance",
+      "status": "recorded",
+      "owner": null,
+      "evidence": "release-manifests/v0.1.0-rc.3/qa-validation.json#limitations",
+      "review_by": null,
+      "disclosure": "Account settings, administrator final-results UI, registration and password recovery, pagination extremes, and Analytics rebuilding were not separately browser accepted. A recovery rehearsal was not completed."
+    },
+    {
+      "id": "later_main_changes_outside_rc3",
+      "severity": "INFO",
+      "scope": "source-identity",
+      "status": "recorded",
+      "owner": null,
+      "evidence": "release-manifests/v0.1.0-rc.3/qa-validation.json#limitations",
+      "review_by": null,
+      "disclosure": "Later changes merged on main, including the catalog change at 889c5b7, are outside the immutable RC3 candidate and its QA verdict. The stable tag targets the accepted RC3 source commit only."
+    },
+    {
+      "id": "not_production_deployment",
+      "severity": "INFO",
+      "scope": "release-scope",
+      "status": "recorded",
+      "owner": null,
+      "evidence": "docs/infrastructure/release-management.md",
+      "review_by": null,
+      "disclosure": "Stable artifact publication is not a deployment and does not authorize deployment to QA, PROD-like, or production. Deployment remains a separate approval process."
+    }
+  ]
+}

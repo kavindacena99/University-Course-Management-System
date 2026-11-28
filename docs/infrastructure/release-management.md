@@ -3,10 +3,10 @@
 ## Version and source identity
 
 This project follows Semantic Versioning 2.0.0. Use `vMAJOR.MINOR.PATCH-rc.N`
-for candidates and `vMAJOR.MINOR.PATCH` for stable releases. There were no
-existing semantic Git tags or GitHub releases on 2026-11-28, so the first
-candidate is `v0.1.0-rc.1`. This pre-1.0 version does not imply stable API
-compatibility.
+for candidates and `vMAJOR.MINOR.PATCH` for stable releases. The candidates
+`v0.1.0-rc.1`, `v0.1.0-rc.2` and `v0.1.0-rc.3` exist; the stable tag
+`v0.1.0` must not be created until an approved stable publication. This
+pre-1.0 version does not imply stable API compatibility.
 
 Increment MAJOR for intentionally incompatible public behavior after 1.0,
 MINOR for compatible features or pre-1.0 planned feature milestones, and PATCH
@@ -59,3 +59,18 @@ it never rebuilds. Its runtime storage approval is separate. Rollback uses a
 previous compatible immutable release manifest, a verified backup, migration
 compatibility review and the target controller's guarded rollback path. Never
 select a mutable tag as a rollback reference or delete volumes to recover.
+
+## Stable release automation
+
+The manual protected workflow
+[`release-stable.yml`](../../.github/workflows/release-stable.yml) validates the
+committed stable records, builds a deterministic evidence package, creates or
+reuses the exact annotated tag, publishes a GitHub Release only after protected
+environment approval, and verifies the published tag and assets. Its default is
+a dry run; publication requires `dry_run: false` and `confirm_publish` equal to
+the requested version. It never rebuilds images, force-pushes tags, overwrites
+release assets or deploys the application.
+
+See [Stable release process](../releases/stable-release-process.md) for
+preconditions, commands, package contents, risk policy, recovery and the
+post-publication verification checklist.
