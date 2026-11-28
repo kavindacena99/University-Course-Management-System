@@ -64,10 +64,12 @@ Before an approved publication:
    normalized before comparison.
 5. The canonical repository is `kavindacena99/University-Course-Management-System`.
 6. The workflow runs from the protected default branch `main`.
-7. In repository **Settings > Environments > stable-release**, select at least
-   one required reviewer, enable **Prevent self-review**, and disable
-   **Allow administrators to bypass configured protection rules**. Choose a
-   reviewer other than the person triggering the release. A workflow reference
+7. In repository **Settings > Environments > stable-release**, select
+   `kavindacena99` as a required reviewer, leave **Prevent self-review** off
+   so the owner can approve their own run, and disable **Allow administrators
+   to bypass configured protection rules**. This owner-review policy still
+   requires a separate explicit approval click before the publication job
+   starts; it does not provide independent review. A workflow reference
    may create an empty Environment automatically; that is not an approval gate.
    The workflow fails closed if these protections cannot be read or verified.
 8. The token used for environment verification can read Environments. The
