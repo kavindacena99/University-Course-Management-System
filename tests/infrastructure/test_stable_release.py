@@ -469,6 +469,7 @@ class EnvironmentAndWorkflow(unittest.TestCase):
     def test_environment_requires_reviewers_and_valid_metadata(self):
         payload = {
             'name': 'stable-release',
+            'can_admins_bypass': False,
             'protection_rules': [{
                 'type': 'required_reviewers',
                 'prevent_self_review': True,
@@ -478,8 +479,10 @@ class EnvironmentAndWorkflow(unittest.TestCase):
         result = release_pipeline.validate_environment(payload)
         self.assertEqual(result['required_reviewers'], 1)
         self.assertTrue(result['prevent_self_review'])
+        self.assertFalse(result['can_admins_bypass'])
         for changed in (
                 dict(payload, name='other'),
+                dict(payload, can_admins_bypass=True),
                 dict(payload, protection_rules=[{
                     'type': 'required_reviewers', 'prevent_self_review': False,
                     'reviewers': [{'type': 'User', 'reviewer': {'login': 'release-owner'}}]}]),

@@ -1217,7 +1217,9 @@ def validate_environment(payload, environment=RELEASE_ENVIRONMENT):
         raise ValueError('GitHub Environment is missing or has an unexpected name')
     rules = payload.get('protection_rules')
     if not isinstance(rules, list) or not rules:
-        raise ValueError('GitHub Environment has no protection rules')
+        raise ValueError('GitHub Environment has no protection rules. Configure '
+                         'Settings > Environments > ' + environment + ' with required '
+                         'reviewers, prevent self-review, and disable administrator bypass.')
     reviewers = []
     review_rule = None
     for rule in rules:
@@ -1228,7 +1230,8 @@ def validate_environment(payload, environment=RELEASE_ENVIRONMENT):
             reviewers = rule.get('reviewers') or []
             break
     if not reviewers:
-        raise ValueError('GitHub Environment has no required reviewers')
+        raise ValueError('GitHub Environment has no required reviewers; configure '
+                         'Settings > Environments > ' + environment)
     for reviewer in reviewers:
         if not isinstance(reviewer, dict):
             raise ValueError('GitHub Environment reviewer metadata is invalid')
@@ -1236,10 +1239,13 @@ def validate_environment(payload, environment=RELEASE_ENVIRONMENT):
             raise ValueError('GitHub Environment reviewer metadata is invalid')
     if review_rule.get('prevent_self_review') is not True:
         raise ValueError('GitHub Environment must prevent self-review')
+    if payload.get('can_admins_bypass') is not False:
+        raise ValueError('GitHub Environment must disable administrator bypass of protection rules')
     return {
         'environment': environment,
         'required_reviewers': len(reviewers),
         'prevent_self_review': True,
+        'can_admins_bypass': False,
         'protection_rule_types': sorted(rule.get('type') for rule in rules),
     }
 

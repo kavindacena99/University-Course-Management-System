@@ -64,10 +64,12 @@ Before an approved publication:
    normalized before comparison.
 5. The canonical repository is `kavindacena99/University-Course-Management-System`.
 6. The workflow runs from the protected default branch `main`.
-7. The GitHub Environment `stable-release` exists with at least one required
-   reviewer and self-review disabled. The workflow fails closed if the
-   environment cannot be read, has no required reviewers, or permits
-   self-review.
+7. In repository **Settings > Environments > stable-release**, select at least
+   one required reviewer, enable **Prevent self-review**, and disable
+   **Allow administrators to bypass configured protection rules**. Choose a
+   reviewer other than the person triggering the release. A workflow reference
+   may create an empty Environment automatically; that is not an approval gate.
+   The workflow fails closed if these protections cannot be read or verified.
 8. The token used for environment verification can read Environments. The
    workflow uses `secrets.RELEASE_ENVIRONMENT_TOKEN` when configured and falls
    back to `GITHUB_TOKEN`. If `GITHUB_TOKEN` cannot read the environment, add
