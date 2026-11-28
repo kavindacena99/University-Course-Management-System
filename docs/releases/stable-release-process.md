@@ -66,13 +66,16 @@ Before an approved publication:
 6. The workflow runs from the protected default branch `main`.
 7. In repository **Settings > Environments > stable-release**, select
    `kavindacena99` as a required reviewer, leave **Prevent self-review** off
-   so the owner can approve their own run, and disable **Allow administrators
-   to bypass configured protection rules**. This owner-review policy still
-   requires a separate explicit approval click before the publication job
-   starts; it does not provide independent review. A workflow reference
+   so the owner can approve their own run, and restrict the Environment to
+   protected branches. The publication job verifies GitHub's review history
+   for the current first-attempt workflow run and requires an explicit
+   `approved` review by `kavindacena99`; administrator bypass without that
+   recorded approval fails closed even if GitHub permits bypass in settings.
+   Owner review does not provide independent review. A workflow reference
    may create an empty Environment automatically; that is not an approval gate.
    The workflow fails closed if these protections cannot be read or verified.
-8. The token used for environment verification can read Environments. The
+8. The token used for verification can read Environments and workflow run
+   approvals (Actions read access). The
    workflow uses `secrets.RELEASE_ENVIRONMENT_TOKEN` when configured and falls
    back to `GITHUB_TOKEN`. If `GITHUB_TOKEN` cannot read the environment, add
    the dedicated secret rather than weakening the check.
@@ -102,8 +105,8 @@ The `publish` job is skipped unless all of the following are true:
 - `confirm_publish` equals `version`;
 - the run is in the canonical repository, from protected `main`.
 
-The `publish` job uses the protected `stable-release` environment. Environment
-approval occurs after the job starts; the job then re-fetches `main` and tags,
+The `publish` job uses the protected `stable-release` environment. GitHub waits
+for Environment approval before starting the job; the job then re-fetches `main` and tags,
 revalidates the request, environment, stable records, source and downloaded
 package before any mutation.
 
@@ -131,10 +134,14 @@ After an approved publication, verify independently:
 ```
 
 The workflow enforces environment approval and revalidation. The CLI rejects
-`publish --execute` outside the protected `publish` job and rechecks the
-environment's required reviewers before creating a tag. GitHub enforces
-Environment approval when that job starts; environment variables alone are
-not a substitute for platform approval. Do not run the execute command locally.
+`publish --execute` outside the protected `publish` job. Before a tag is
+created it fetches the Environment configuration, the current workflow run
+and its review history through GitHub's API. The run must be a first-attempt
+manual run on the expected source and have an explicit owner approval for
+`stable-release`. A failed job must be retried through a new workflow run;
+rerunning an old job does not reuse its approval. Environment variables alone
+are not a substitute for the GitHub review record. Do not run the execute
+command locally.
 
 From protected `main`, request a non-mutating run:
 
@@ -216,8 +223,10 @@ The pipeline enforces these rules:
 - **Failure after publication:** rerun verification. A complete published
   release is verified without mutation. An incomplete or unexpected published
   release fails closed.
-- **Environment check fails:** configure required reviewers and a token with
-  Environments read access. Do not bypass the check.
+- **Environment or approval check fails:** configure the owner reviewer and
+  protected branches, then approve the new run. The token needs Actions read
+  access to inspect review history. An administrator bypass without a recorded
+  owner approval does not satisfy the check.
 
 ## Risk policy
 

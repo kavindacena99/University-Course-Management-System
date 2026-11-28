@@ -520,8 +520,10 @@ def validate_request(version, dry_run=True, confirm='', require_publish=False):
     return {'version': version, 'dry_run': dry_run, 'confirmed': confirm == version}
 
 
-def require_publication_context(repository):
+def require_publication_context(repository, environment=RELEASE_ENVIRONMENT):
     """Reject direct publication outside the approved GitHub Environment job."""
+    if environment != RELEASE_ENVIRONMENT:
+        raise ValueError('Stable publication requires the ' + RELEASE_ENVIRONMENT + ' environment')
     expected = {
         'GITHUB_ACTIONS': 'true',
         'GITHUB_REPOSITORY': repository,
@@ -534,9 +536,18 @@ def require_publication_context(repository):
         if os.environ.get(name) != value:
             raise ValueError('Stable publication requires the protected GitHub Actions '
                              'environment job; invalid ' + name)
-    if not os.environ.get('GITHUB_RUN_ID'):
-        raise ValueError('Stable publication requires a GitHub Actions run ID')
-    return fetch_environment(repository)
+    run_id = os.environ.get('GITHUB_RUN_ID', '')
+    if not re.fullmatch(r'[1-9][0-9]*', run_id):
+        raise ValueError('Stable publication requires a valid GitHub Actions run ID')
+    if os.environ.get('GITHUB_RUN_ATTEMPT') != '1':
+        raise ValueError('Stable publication requires a fresh workflow run; start a new run instead of rerunning a job')
+    head_sha = strict_sha(os.environ.get('GITHUB_SHA'), 'GITHUB_SHA')
+    actor = os.environ.get('GITHUB_ACTOR', '')
+    if not actor:
+        raise ValueError('Stable publication requires a GitHub Actions actor')
+    policy = fetch_environment(repository, environment)
+    approval = fetch_run_approval(repository, run_id, head_sha, actor, environment)
+    return {'environment': policy, 'approval': approval}
 
 
 def load_risk_policy():
@@ -1219,7 +1230,7 @@ def validate_environment(payload, environment=RELEASE_ENVIRONMENT):
     if not isinstance(rules, list) or not rules:
         raise ValueError('GitHub Environment has no protection rules. Configure '
                          'Settings > Environments > ' + environment + ' with the repository '
-                         'owner as required reviewer and disable administrator bypass.')
+                         'owner as required reviewer and protected branches.')
     reviewers = []
     review_rule = None
     for rule in rules:
@@ -1245,23 +1256,49 @@ def validate_environment(payload, environment=RELEASE_ENVIRONMENT):
                reviewer['reviewer'].get('login', '').lower() == owner.lower()
                for reviewer in reviewers):
         raise ValueError('GitHub Environment must include the repository owner as a required reviewer')
-    if payload.get('can_admins_bypass') is not False:
-        raise ValueError('GitHub Environment must disable administrator bypass of protection rules')
+    branches = payload.get('deployment_branch_policy')
+    if not isinstance(branches, dict) or branches.get('protected_branches') is not True:
+        raise ValueError('GitHub Environment must restrict publication to protected branches')
     return {
         'environment': environment,
         'required_reviewers': len(reviewers),
         'prevent_self_review': False,
-        'can_admins_bypass': False,
+        'can_admins_bypass': payload.get('can_admins_bypass'),
         'protection_rule_types': sorted(rule.get('type') for rule in rules),
     }
 
 
-def fetch_environment(repository, environment=RELEASE_ENVIRONMENT, token=None,
-                      api_url='https://api.github.com'):
+def validate_run_approval(run, reviews, run_id, head_sha, actor, environment=RELEASE_ENVIRONMENT):
+    """Require a recorded owner approval for this exact, first-attempt workflow run."""
+    if not isinstance(run, dict) or run.get('id') != int(run_id):
+        raise ValueError('Workflow run metadata does not match the current run ID')
+    if (run.get('event') != 'workflow_dispatch' or run.get('head_branch') != DEFAULT_BRANCH or
+            run.get('head_sha') != head_sha or run.get('run_attempt') != 1 or
+            not isinstance(run.get('actor'), dict) or run['actor'].get('login') != actor):
+        raise ValueError('Workflow run identity, source or attempt differs from the current job')
+    if not isinstance(reviews, list):
+        raise ValueError('Workflow run approval history is unavailable')
+    matching = [review for review in reviews if isinstance(review, dict) and
+                isinstance(review.get('environments'), list) and
+                any(isinstance(item, dict) and item.get('name') == environment
+                    for item in review['environments'])]
+    if not matching:
+        raise ValueError('Current workflow run has no recorded ' + environment + ' approval')
+    owner = REPOSITORY.split('/', 1)[0]
+    if any(review.get('state') != 'approved' or
+           not isinstance(review.get('user'), dict) or
+           review['user'].get('login', '').lower() != owner.lower()
+           for review in matching):
+        raise ValueError('Current workflow run lacks an explicit approval by the repository owner')
+    return {'run_id': int(run_id), 'run_attempt': 1, 'environment': environment,
+            'state': 'approved', 'reviewer': owner, 'review_count': len(matching)}
+
+
+def github_get_json(repository, path, token=None, api_url='https://api.github.com'):
     token = token or os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
     if not token:
-        raise ValueError('A GitHub token is required to verify the release environment')
-    url = api_url.rstrip('/') + '/repos/' + repository + '/environments/' + environment
+        raise ValueError('A GitHub token is required to verify release approval')
+    url = api_url.rstrip('/') + '/repos/' + repository + '/' + path.lstrip('/')
     request = urllib.request.Request(url, headers={
         'Accept': 'application/vnd.github+json',
         'Authorization': 'Bearer ' + token,
@@ -1270,15 +1307,31 @@ def fetch_environment(repository, environment=RELEASE_ENVIRONMENT, token=None,
     })
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            payload = json.load(response)
+            return json.load(response)
     except urllib.error.HTTPError as error:
-        raise ValueError('Unable to verify protected GitHub Environment (HTTP ' + str(error.code) +
-                         '); configure required reviewers or provide a token with Environments read access') from error
+        raise ValueError('Unable to read GitHub ' + path + ' (HTTP ' + str(error.code) +
+                         '); provide a token with Actions read access') from error
     except urllib.error.URLError as error:
-        raise ValueError('Unable to verify protected GitHub Environment: ' + str(error.reason)) from error
+        raise ValueError('Unable to read GitHub ' + path + ': ' + str(error.reason)) from error
     except json.JSONDecodeError as error:
-        raise ValueError('GitHub Environment metadata is not valid JSON') from error
+        raise ValueError('GitHub ' + path + ' response is not valid JSON') from error
+
+
+def fetch_environment(repository, environment=RELEASE_ENVIRONMENT, token=None,
+                      api_url='https://api.github.com'):
+    payload = github_get_json(repository, 'environments/' + environment, token, api_url)
     return validate_environment(payload, environment)
+
+
+def fetch_run_approval(repository, run_id, head_sha, actor,
+                       environment=RELEASE_ENVIRONMENT, token=None,
+                       api_url='https://api.github.com'):
+    if not isinstance(run_id, str) or not re.fullmatch(r'[1-9][0-9]*', run_id):
+        raise ValueError('Workflow run ID must be numeric')
+    path = 'actions/runs/' + run_id
+    run = github_get_json(repository, path, token, api_url)
+    reviews = github_get_json(repository, path + '/approvals', token, api_url)
+    return validate_run_approval(run, reviews, run_id, head_sha, actor, environment)
 
 
 def main():
@@ -1348,7 +1401,7 @@ def main():
             write_json(args.evidence_out, result)
         print(json.dumps(result, indent=2))
     else:
-        print(json.dumps(fetch_environment(args.repository, args.environment), indent=2))
+        print(json.dumps(require_publication_context(args.repository, args.environment), indent=2))
 
 
 if __name__ == '__main__':

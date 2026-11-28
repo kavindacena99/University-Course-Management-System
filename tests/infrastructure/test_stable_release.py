@@ -455,21 +455,35 @@ class EnvironmentAndWorkflow(unittest.TestCase):
             'GITHUB_WORKFLOW': 'Stable release',
             'GITHUB_JOB': 'publish',
             'GITHUB_RUN_ID': '123',
+            'GITHUB_RUN_ATTEMPT': '1',
+            'GITHUB_SHA': 'a' * 40,
+            'GITHUB_ACTOR': 'kavindacena99',
         }
         with mock.patch.dict(os.environ, expected, clear=True), mock.patch.object(
-                release_pipeline, 'fetch_environment', return_value={'required_reviewers': 1}) as check:
+                release_pipeline, 'fetch_environment', return_value={'required_reviewers': 1}) as check, \
+                mock.patch.object(release_pipeline, 'fetch_run_approval',
+                                  return_value={'state': 'approved'}) as approval:
             self.assertEqual(release_pipeline.require_publication_context(
-                release_pipeline.REPOSITORY), {'required_reviewers': 1})
+                release_pipeline.REPOSITORY), {
+                    'environment': {'required_reviewers': 1},
+                    'approval': {'state': 'approved'}})
             check.assert_called_once()
+            approval.assert_called_once()
         changed = dict(expected, GITHUB_REF_PROTECTED='false')
         with mock.patch.dict(os.environ, changed, clear=True), self.assertRaisesRegex(
                 ValueError, 'GITHUB_REF_PROTECTED'):
+            release_pipeline.require_publication_context(release_pipeline.REPOSITORY)
+        changed = dict(expected, GITHUB_RUN_ATTEMPT='2')
+        with mock.patch.dict(os.environ, changed, clear=True), self.assertRaisesRegex(
+                ValueError, 'fresh workflow run'):
             release_pipeline.require_publication_context(release_pipeline.REPOSITORY)
 
     def test_environment_requires_reviewers_and_valid_metadata(self):
         payload = {
             'name': 'stable-release',
-            'can_admins_bypass': False,
+            'can_admins_bypass': True,
+            'deployment_branch_policy': {'protected_branches': True,
+                                         'custom_branch_policies': False},
             'protection_rules': [{
                 'type': 'required_reviewers',
                 'prevent_self_review': False,
@@ -479,10 +493,10 @@ class EnvironmentAndWorkflow(unittest.TestCase):
         result = release_pipeline.validate_environment(payload)
         self.assertEqual(result['required_reviewers'], 1)
         self.assertFalse(result['prevent_self_review'])
-        self.assertFalse(result['can_admins_bypass'])
+        self.assertTrue(result['can_admins_bypass'])
         for changed in (
                 dict(payload, name='other'),
-                dict(payload, can_admins_bypass=True),
+                dict(payload, deployment_branch_policy=None),
                 dict(payload, protection_rules=[{
                     'type': 'required_reviewers', 'prevent_self_review': True,
                     'reviewers': [{'type': 'User', 'reviewer': {'login': 'kavindacena99'}}]}]),
@@ -498,6 +512,26 @@ class EnvironmentAndWorkflow(unittest.TestCase):
                                                  'reviewers': [None]}])):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 release_pipeline.validate_environment(changed)
+
+    def test_actual_run_approval_is_required(self):
+        run = {'id': 123, 'event': 'workflow_dispatch', 'head_branch': 'main',
+               'head_sha': 'a' * 40, 'run_attempt': 1,
+               'actor': {'login': 'kavindacena99'}}
+        review = {'state': 'approved', 'user': {'login': 'kavindacena99'},
+                  'environments': [{'name': 'stable-release'}]}
+        self.assertEqual(release_pipeline.validate_run_approval(
+            run, [review], '123', 'a' * 40, 'kavindacena99')['state'], 'approved')
+        for name, changed_run, reviews in (
+                ('no approval', run, []),
+                ('wrong environment', run, [dict(review, environments=[{'name': 'qa'}])]),
+                ('wrong reviewer', run, [dict(review, user={'login': 'other'})]),
+                ('rejected', run, [dict(review, state='rejected')]),
+                ('wrong source', dict(run, head_sha='b' * 40), [review]),
+                ('rerun', dict(run, run_attempt=2), [review]),
+                ('wrong event', dict(run, event='pull_request'), [review])):
+            with self.subTest(case=name), self.assertRaises(ValueError):
+                release_pipeline.validate_run_approval(
+                    changed_run, reviews, '123', 'a' * 40, 'kavindacena99')
 
     def test_fetch_environment_requires_a_token(self):
         with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(ValueError):
