@@ -41,7 +41,7 @@ Event types:
 
 Public:
 
-- `POST /api/v1/users` - register as `STUDENT` or `LECTURER` with a password (rate limited). The applicant remains pending until admin approval and email activation.
+- `POST /api/v1/users` - register as `STUDENT` or `LECTURER` with a password (rate limited). The applicant remains pending until admin approval, which activates the account without email verification.
 
 - `GET /api/v1/users/me` - profile of the authenticated user.
 - `PATCH /api/v1/users/me` - update own profile; requires `version`.

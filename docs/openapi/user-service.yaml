@@ -18,7 +18,7 @@ paths:
   /api/v1/users:
     post:
       summary: Register a user
-      description: Creates a pending student or lecturer with a staged password. Admin approval and email activation are required before sign-in. Rate limited.
+      description: Creates a pending student or lecturer with a staged password. Admin approval activates the new account; no email verification is required. Rate limited.
       security: []
       tags: [Registration]
       requestBody:

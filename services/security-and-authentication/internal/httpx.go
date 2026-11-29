@@ -101,7 +101,7 @@ func RespondServiceError(c *gin.Context, err error) {
 			"Too many failed attempts. Try again later.")
 	case errors.Is(err, ErrAccountNotActivated):
 		AbortWithError(c, http.StatusForbidden, CodeAccountActivation,
-			"Your registration may be approved, but you must use the activation link before signing in.")
+			"This older account needs an activation link before signing in.")
 	case errors.Is(err, ErrAccountUnavailable):
 		AbortWithError(c, http.StatusForbidden, CodeAccountUnavailable,
 			"The account is not available.")

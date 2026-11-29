@@ -172,14 +172,19 @@ See `services/security-and-authentication/.env.example`. Important values:
 
 ### Local DEV activation
 
-Admin approval changes the User Service registration status and sends an
-activation notification. It does not activate the Auth account. The applicant
-must open the activation link before signing in with the password chosen at
-registration. Older accounts can set a password on that activation page.
+New applicants choose a password at registration. Admin approval activates
+their Auth account and requested role, so they can sign in immediately with
+that password. No email verification or activation link is required. Pending
+accounts created before this registration flow still use an activation token
+to set a password.
 
-DEV uses `NOTIFICATIONS_MODE=file`; it does not send email. On the developer's
-machine, retrieve the most recent activation link for the applicant from the
-running Auth container with PowerShell:
+Auth migration `000007` activates already-approved accounts that have a stored
+password hash and an assigned role, and removes their unused activation tokens.
+It leaves pending, rejected, suspended, and passwordless legacy accounts alone.
+
+DEV uses `NOTIFICATIONS_MODE=file`; it does not send email. For a legacy account
+that needs an activation token, retrieve the latest link from the running Auth
+container with PowerShell:
 
 ```powershell
 $accountEmail = 'student@example.com'

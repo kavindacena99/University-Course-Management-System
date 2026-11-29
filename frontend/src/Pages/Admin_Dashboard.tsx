@@ -294,7 +294,7 @@ export default function Admin_Dashboard() {
                 <div className="ucms-admin__panel-heading">
                   <div>
                     <h2>{activeTab === "users" ? "User accounts" : "Pending registrations"}</h2>
-                    <p>{activeTab === "users" ? "Review account registration status and manage access. Approved applicants still need to use their activation link before signing in." : "Approve registrations. Applicants must then use their activation link before signing in."}</p>
+                    <p>{activeTab === "users" ? "Review account registration status and manage access. New applicants can sign in after approval." : "Approve registrations so applicants can sign in with their chosen passwords."}</p>
                   </div>
                   {activeTab === "users" && (
                     <label className="ucms-admin__user-filter">

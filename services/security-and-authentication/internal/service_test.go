@@ -13,7 +13,7 @@ import (
 
 const testPassword = "StrongPass1!"
 
-func TestStagedLecturerRegistrationRequiresApprovalAndActivation(t *testing.T) {
+func TestStagedLecturerRegistrationRequiresApproval(t *testing.T) {
 	service, _, pool, notifications := newTestAuthService(t)
 	ctx := context.Background()
 	input := ProvisionUserInput{
@@ -61,19 +61,35 @@ func TestStagedLecturerRegistrationRequiresApprovalAndActivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, _ := notifications.activation()
-	if token == "" {
-		t.Fatal("approval did not send activation token")
+	if token, _ := notifications.activation(); token != "" {
+		t.Fatal("new registration unexpectedly requires email activation")
 	}
-	if _, err := service.Login(ctx, LoginInput{Email: input.Email, Password: testPassword}); !errors.Is(err, ErrAccountNotActivated) {
-		t.Fatalf("unactivated login should be denied, got %v", err)
-	}
-	activated, err := service.Activate(ctx, token, "")
-	if err != nil || !activated.HasRole(RoleLecturer) || activated.HasRole(RoleStudent) {
-		t.Fatalf("activation did not preserve requested lecturer role: %v, %v", activated, err)
+	approved, err := service.store.GetUserByID(ctx, input.UserID)
+	if err != nil || approved.ActivatedAt == nil || !approved.HasRole(RoleLecturer) || approved.HasRole(RoleStudent) {
+		t.Fatalf("approval did not activate requested lecturer role: %v, %v", approved, err)
 	}
 	if _, err := service.Login(ctx, LoginInput{Email: input.Email, Password: testPassword}); err != nil {
-		t.Fatalf("registration password did not work after activation: %v", err)
+		t.Fatalf("registration password did not work after approval: %v", err)
+	}
+}
+
+func TestApprovalRejectsNewApplicantWithoutStagedPassword(t *testing.T) {
+	service, _, pool, _ := newTestAuthService(t)
+	ctx := context.Background()
+	userID := uuid.New()
+	eventID := uuid.New()
+	t.Cleanup(func() { cleanupAuthUser(t, pool, userID) })
+	t.Cleanup(func() { cleanupInboxEvent(t, pool, eventID) })
+	_, err := service.ProcessUserEvent(ctx, UserEvent{
+		EventID: eventID, EventType: EventUserApproved, OccurredAt: time.Now().UTC(),
+		User: UserEventPayload{UserID: userID, Email: uniqueTestEmail(), FirstName: "No", LastName: "Password",
+			RequestedRole: RoleStudent, RegistrationStatus: StatusApproved, Version: 2},
+	})
+	if err == nil {
+		t.Fatal("approved a new applicant without staged credentials")
+	}
+	if _, err := service.store.GetUserByID(ctx, userID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("partial Auth account remained after rejected approval: %v", err)
 	}
 }
 
