@@ -96,6 +96,7 @@ paths:
   /api/v1/auth/activate:
     post:
       summary: Activate an approved account
+      description: Legacy accounts without a registration password use this token flow. New applicants are activated by admin approval and do not need email verification.
       security: []
       tags: [Authentication]
       requestBody:
@@ -111,7 +112,7 @@ paths:
                 password:
                   type: string
                   format: password
-                  description: Required only for legacy registrations without a staged password.
+                  description: Required for legacy accounts without a registration password.
       responses:
         '200':
           description: Account activated

@@ -1224,7 +1224,19 @@ func (r *Repository) ProcessUserEvent(
 			return InboxResult{}, err
 		}
 
-		if user.ActivatedAt == nil {
+		if event.User.RequestedRole != "" {
+			if user.PasswordHash == "" {
+				return InboxResult{}, fmt.Errorf("approved applicant has no staged password hash")
+			}
+			if user.ActivatedAt == nil {
+				if _, err := tx.Exec(ctx, `
+					UPDATE auth_users SET activated_at = NOW(), updated_at = NOW()
+					WHERE user_id = $1
+				`, user.UserID); err != nil {
+					return InboxResult{}, fmt.Errorf("activate approved applicant: %w", err)
+				}
+			}
+		} else if user.ActivatedAt == nil {
 			if _, err := tx.Exec(ctx, `
 				DELETE FROM auth_action_tokens
 				WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL

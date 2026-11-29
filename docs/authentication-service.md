@@ -169,3 +169,34 @@ See `services/security-and-authentication/.env.example`. Important values:
 - `USER_SERVICE_INTERNAL_URL` and `USER_ELIGIBILITY_TIMEOUT`
 - `NOTIFICATIONS_MODE` and `NOTIFICATIONS_FILE_PATH`
 - `AUTH_MAX_FAILED_LOGIN_ATTEMPTS` and lockout durations
+
+### Local DEV activation
+
+New applicants choose a password at registration. Admin approval activates
+their Auth account and requested role, so they can sign in immediately with
+that password. No email verification or activation link is required. Pending
+accounts created before this registration flow still use an activation token
+to set a password.
+
+Auth migration `000007` activates already-approved accounts that have a stored
+password hash and an assigned role, and removes their unused activation tokens.
+It leaves pending, rejected, suspended, and passwordless legacy accounts alone.
+
+DEV uses `NOTIFICATIONS_MODE=file`; it does not send email. For a legacy account
+that needs an activation token, retrieve the latest link from the running Auth
+container with PowerShell:
+
+```powershell
+$accountEmail = 'student@example.com'
+$notice = docker exec platform-dev-auth-1 cat var/notifications.log |
+  ForEach-Object { $_ | ConvertFrom-Json } |
+  Where-Object { $_.type -eq 'activation' -and $_.email -eq $accountEmail } |
+  Sort-Object timestamp | Select-Object -Last 1
+$notice.link
+```
+
+Replace the email with the applicant's address. Open the returned URL in the
+DEV browser and submit the activation form. Treat the link as a secret and do
+not commit or share the notification file. If `$notice` is empty, confirm that
+the approval event was delivered to Auth; check the User Service outbox and
+Auth service logs.
