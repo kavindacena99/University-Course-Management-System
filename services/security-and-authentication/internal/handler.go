@@ -28,6 +28,7 @@ type authService interface {
 	ForgotPassword(ctx context.Context, email string) error
 	ResetPassword(ctx context.Context, token, newPassword string) (*AuthUser, error)
 	ProvisionUser(ctx context.Context, input ProvisionUserInput) (*AuthUser, error)
+	StageRegistration(ctx context.Context, input ProvisionUserInput) (*AuthUser, error)
 	ProcessUserEvent(ctx context.Context, event UserEvent) (InboxResult, error)
 	LecturerEligibility(ctx context.Context, userID uuid.UUID) (bool, error)
 	StudentEligibility(ctx context.Context, userID uuid.UUID) (bool, error)
@@ -112,6 +113,8 @@ func (h *Handler) RegisterRoutes(router gin.IRouter, deps RouteDependencies) {
 
 	router.POST("/internal/users",
 		withMiddleware([]gin.HandlerFunc{deps.Internal, RequireInternalCaller("user-service")}, h.InternalProvisionUser)...)
+	router.POST("/internal/registrations",
+		withMiddleware([]gin.HandlerFunc{deps.Internal, RequireInternalCaller("user-service")}, h.InternalStageRegistration)...)
 	router.POST("/internal/events/users",
 		withMiddleware([]gin.HandlerFunc{deps.Internal, RequireInternalCaller("user-service")}, h.InternalUserEvent)...)
 	router.GET("/internal/users/:id/lecturer-eligibility",
@@ -438,6 +441,22 @@ func (h *Handler) InternalProvisionUser(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"user": user.Summary()})
+}
+
+func (h *Handler) InternalStageRegistration(c *gin.Context) {
+	var req provisionUserRequest
+	if !BindJSON(c, &req) {
+		return
+	}
+	user, err := h.service.StageRegistration(c.Request.Context(), ProvisionUserInput{
+		UserID: req.UserID, Email: req.Email, FirstName: req.FirstName,
+		LastName: req.LastName, Version: req.Version, Password: req.Password, Roles: req.Roles,
+	})
+	if err != nil {
+		h.respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"user": user.Summary()})
 }
 
 func (h *Handler) InternalUserEvent(c *gin.Context) {

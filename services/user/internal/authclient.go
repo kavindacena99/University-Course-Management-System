@@ -66,6 +66,14 @@ func (c *AuthClient) ProvisionAdmin(
 	u *User,
 	password string,
 ) error {
+	return c.provision(ctx, u, password, []string{RoleAdmin}, "/internal/users")
+}
+
+func (c *AuthClient) ProvisionPending(ctx context.Context, u *User, password string) error {
+	return c.provision(ctx, u, password, []string{u.RequestedRole}, "/internal/registrations")
+}
+
+func (c *AuthClient) provision(ctx context.Context, u *User, password string, roles []string, endpoint string) error {
 	payload, err := json.Marshal(provisionUserRequest{
 		UserID:    u.ID,
 		Email:     u.Email,
@@ -73,7 +81,7 @@ func (c *AuthClient) ProvisionAdmin(
 		LastName:  u.LastName,
 		Version:   u.Version,
 		Password:  password,
-		Roles:     []string{RoleAdmin},
+		Roles:     roles,
 	})
 	if err != nil {
 		return fmt.Errorf("marshal provisioning request: %w", err)
@@ -82,7 +90,7 @@ func (c *AuthClient) ProvisionAdmin(
 	req, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodPost,
-		c.baseURL+"/internal/users",
+		c.baseURL+endpoint,
 		bytes.NewReader(payload),
 	)
 	if err != nil {
@@ -102,6 +110,9 @@ func (c *AuthClient) ProvisionAdmin(
 	defer resp.Body.Close()
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		if endpoint == "/internal/registrations" && resp.StatusCode == http.StatusConflict {
+			return ErrEmailTaken
+		}
 		return responseError("provision user", resp)
 	}
 

@@ -16,6 +16,7 @@ type UserStore interface {
 	Ping(ctx context.Context) error
 	CreatePending(ctx context.Context, u *User) error
 	CreateApproved(ctx context.Context, u *User, reason string, reviewedBy *uuid.UUID) error
+	MarkCredentialsStaged(ctx context.Context, id uuid.UUID) error
 	GetByID(ctx context.Context, id uuid.UUID) (*User, error)
 	GetByEmail(ctx context.Context, email string) (*User, error)
 	UpdateProfile(ctx context.Context, id uuid.UUID, expectedVersion int64, firstName, lastName string) (*User, error)
@@ -26,6 +27,7 @@ type UserStore interface {
 
 type AuthProvisioner interface {
 	ProvisionAdmin(ctx context.Context, u *User, password string) error
+	ProvisionPending(ctx context.Context, u *User, password string) error
 }
 
 type Service struct {
@@ -41,6 +43,8 @@ type RegisterInput struct {
 	Email     string
 	FirstName string
 	LastName  string
+	Role      string
+	Password  string
 }
 
 func (s *Service) Register(ctx context.Context, input RegisterInput) (*User, error) {
@@ -56,17 +60,43 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*User, err
 	if err != nil {
 		return nil, err
 	}
+	if input.Role != RoleStudent && input.Role != RoleLecturer {
+		return nil, newValidationError("role", "must be STUDENT or LECTURER")
+	}
+	if err := validatePassword(input.Password); err != nil {
+		return nil, err
+	}
+	if s.provisioner == nil {
+		return nil, ErrBootstrapDisabled
+	}
 
 	u := &User{
 		Email:              email,
 		FirstName:          firstName,
 		LastName:           lastName,
+		RequestedRole:      input.Role,
 		RegistrationStatus: StatusPending,
 	}
 
 	if err := s.store.CreatePending(ctx, u); err != nil {
-		return nil, err
+		if !errors.Is(err, ErrEmailTaken) {
+			return nil, err
+		}
+		existing, lookupErr := s.store.GetByEmail(ctx, email)
+		if lookupErr != nil || existing == nil || existing.RegistrationStatus != StatusPending ||
+			existing.FirstName != firstName || existing.LastName != lastName ||
+			existing.RequestedRole != input.Role {
+			return nil, ErrEmailTaken
+		}
+		u = existing // Resume a registration whose credential staging was interrupted.
 	}
+	if err := s.provisioner.ProvisionPending(ctx, u, input.Password); err != nil {
+		return nil, fmt.Errorf("stage registration credentials: %w", err)
+	}
+	if err := s.store.MarkCredentialsStaged(ctx, u.ID); err != nil {
+		return nil, fmt.Errorf("confirm registration credentials: %w", err)
+	}
+	u.CredentialsStaged = true
 
 	return u, nil
 }
@@ -222,6 +252,9 @@ func (s *Service) ChangeStatus(
 	}
 	if !target.RegistrationStatus.CanTransitionTo(toStatus) {
 		return nil, ErrInvalidTransition
+	}
+	if toStatus == StatusApproved && target.RequestedRole != "" && !target.CredentialsStaged {
+		return nil, newValidationError("registration", "password staging is incomplete; applicant must retry registration")
 	}
 
 	eventType, ok := EventTypeForTransition(target.RegistrationStatus, toStatus)
@@ -399,6 +432,9 @@ func validatePassword(password string) error {
 		return newValidationError("password",
 			"must be between 12 and 128 characters")
 	}
+	if !utf8.ValidString(password) {
+		return newValidationError("password", "must be valid UTF-8")
+	}
 
 	var hasLower, hasUpper, hasDigit, hasSymbol bool
 	for _, r := range password {
@@ -409,8 +445,8 @@ func validatePassword(password string) error {
 			hasUpper = true
 		case unicode.IsDigit(r):
 			hasDigit = true
-		case unicode.IsSpace(r):
-			return newValidationError("password", "must not contain spaces")
+		case unicode.IsSpace(r), unicode.IsControl(r):
+			return newValidationError("password", "must not contain spaces or control characters")
 		default:
 			hasSymbol = true
 		}

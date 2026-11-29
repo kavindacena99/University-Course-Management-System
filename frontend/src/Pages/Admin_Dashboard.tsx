@@ -313,12 +313,13 @@ export default function Admin_Dashboard() {
                 </div>
                 <div className="ucms-admin__table-wrap">
                   <table>
-                    <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Submitted</th><th>Action</th></tr></thead>
+                    <thead><tr><th>Name</th><th>Email</th><th>Requested role</th><th>Status</th><th>Submitted</th><th>Action</th></tr></thead>
                     <tbody>
                       {filteredUsers.map((user) => (
                         <tr key={user.id}>
                           <td>{user.first_name} {user.last_name}</td>
                           <td>{user.email}</td>
+                          <td>{user.requested_role ?? "Legacy account"}</td>
                           <td>{user.registration_status}</td>
                           <td>{new Date(user.created_at).toLocaleDateString()}</td>
                           <td>

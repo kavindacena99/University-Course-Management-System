@@ -57,6 +57,22 @@ function AccountPage({
                 Last name
                 <input name="last_name" autoComplete="family-name" required maxLength={100} />
               </label>
+              <label>
+                Register as
+                <select name="role" required defaultValue="STUDENT">
+                  <option value="STUDENT">Student</option>
+                  <option value="LECTURER">Lecturer</option>
+                </select>
+              </label>
+              <label>
+                Password
+                <input name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} />
+              </label>
+              <label>
+                Confirm password
+                <input name="confirm_password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} />
+              </label>
+              <p>Use 12–128 characters with uppercase, lowercase, a number, and a symbol. No spaces.</p>
             </>
           )}
           {(mode === "register" || mode === "forgot") && (
@@ -78,12 +94,12 @@ function AccountPage({
                 <input name="token" required defaultValue={tokenFromLocation()} />
               </label>
               <label>
-                {mode === "activate" ? "Choose a password" : "New password"}
+                {mode === "activate" ? "Password (only if you did not choose one at registration)" : "New password"}
                 <input
                   name="password"
                   type="password"
                   autoComplete="new-password"
-                  required
+                  required={mode === "reset"}
                   minLength={12}
                   maxLength={128}
                 />
@@ -111,15 +127,21 @@ export function RegisterPage() {
     <AccountPage
       mode="register"
       title="Create an account"
-      description="Submit your details for university account approval."
+      description="Choose your role and password. An administrator must approve your account; then activate it using the link sent to your email."
       submitLabel="Submit registration"
       onSubmit={async (data) => {
+        const role = String(data.get("role") ?? "");
+        const password = String(data.get("password") ?? "");
+        if (role !== "STUDENT" && role !== "LECTURER") throw new Error("Choose Student or Lecturer.");
+        if (password !== String(data.get("confirm_password") ?? "")) throw new Error("Passwords do not match.");
         await registerUser({
           email: String(data.get("email") ?? "").trim(),
           first_name: String(data.get("first_name") ?? "").trim(),
           last_name: String(data.get("last_name") ?? "").trim(),
+          role,
+          password,
         });
-        return "Registration submitted. Your account is pending administrative approval.";
+        return "Registration submitted. After administrator approval, use the activation link sent to your email, then sign in with this password.";
       }}
     />
   );
@@ -145,7 +167,7 @@ function PasswordTokenPage({ mode }: { mode: "reset" | "activate" }) {
     <AccountPage
       mode={mode}
       title={mode === "activate" ? "Activate your account" : "Choose a new password"}
-      description="Use the secure token from your university email."
+      description={mode === "activate" ? "Use the token from your university email. Your registration password will become active; older accounts may need to choose one here." : "Use the secure token from your university email."}
       submitLabel={mode === "activate" ? "Activate account" : "Update password"}
       onSubmit={async (data) => {
         const token = String(data.get("token") ?? "").trim();

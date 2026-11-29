@@ -41,10 +41,18 @@ Event types:
 
 Public:
 
-- `POST /api/v1/users` - register (rate limited).
+- `POST /api/v1/users` - register as `STUDENT` or `LECTURER` with a password (rate limited). The applicant remains pending until admin approval and email activation.
+
 - `GET /api/v1/users/me` - profile of the authenticated user.
 - `PATCH /api/v1/users/me` - update own profile; requires `version`.
 - `GET /api/v1/users/{id}` - own profile or an admin read with `users:read`.
+
+Registration stores the password hash in the Authentication Service before the
+applicant can be approved. If that service is temporarily unavailable, the
+applicant can submit the same email, name, role, and password again; the pending
+registration resumes without changing an already staged password. Administrators
+cannot approve new applicants until credential staging is confirmed. Existing
+pending records created before role selection retain the legacy activation flow.
 
 Admin (all require a JWT with the stated permission):
 

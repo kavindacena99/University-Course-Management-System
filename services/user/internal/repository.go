@@ -20,6 +20,8 @@ const userColumns = `
 	email,
 	first_name,
 	last_name,
+	requested_role,
+	credentials_staged,
 	registration_status,
 	status_reason,
 	reviewed_by,
@@ -52,12 +54,12 @@ func (r *Repository) CreatePending(ctx context.Context, u *User) error {
 	return r.withTx(ctx, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
 			INSERT INTO users (
-				id, email, first_name, last_name, registration_status, status_reason
+				id, email, first_name, last_name, requested_role, registration_status, status_reason
 			)
-			VALUES ($1, $2, $3, $4, $5, '')
+			VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, '')
 			RETURNING version, created_at, updated_at
 		`,
-			u.ID, u.Email, u.FirstName, u.LastName, u.RegistrationStatus,
+			u.ID, u.Email, u.FirstName, u.LastName, u.RequestedRole, u.RegistrationStatus,
 		).Scan(&u.Version, &u.CreatedAt, &u.UpdatedAt)
 		if err != nil {
 			return mapUserWriteError(err)
@@ -65,6 +67,22 @@ func (r *Repository) CreatePending(ctx context.Context, u *User) error {
 
 		return insertStatusHistory(ctx, tx, u.ID, nil, u.RegistrationStatus, "", nil, u.Version)
 	})
+}
+
+// MarkCredentialsStaged makes an applicant eligible for administrative approval
+// only after the Authentication Service has confirmed durable password storage.
+func (r *Repository) MarkCredentialsStaged(ctx context.Context, id uuid.UUID) error {
+	tag, err := r.db.Exec(ctx, `
+		UPDATE users SET credentials_staged = TRUE
+		WHERE id = $1 AND registration_status = 'pending' AND requested_role IS NOT NULL
+	`, id)
+	if err != nil {
+		return fmt.Errorf("mark registration credentials staged: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrInvalidTransition
+	}
+	return nil
 }
 
 // CreateApproved inserts an already-approved user without emitting an outbox
@@ -201,6 +219,7 @@ func (r *Repository) ChangeStatus(
 			WHERE id = $1
 				AND version = $2
 				AND registration_status = $3
+				AND ($4 <> 'approved' OR requested_role IS NULL OR credentials_staged)
 			RETURNING `+userColumns,
 			input.UserID,
 			input.ExpectedVersion,
@@ -496,12 +515,15 @@ func scanUser(row rowScanner) (*User, error) {
 	var u User
 	var reviewedBy pgtype.UUID
 	var reviewedAt pgtype.Timestamptz
+	var requestedRole pgtype.Text
 
 	if err := row.Scan(
 		&u.ID,
 		&u.Email,
 		&u.FirstName,
 		&u.LastName,
+		&requestedRole,
+		&u.CredentialsStaged,
 		&u.RegistrationStatus,
 		&u.StatusReason,
 		&reviewedBy,
@@ -516,6 +538,9 @@ func scanUser(row rowScanner) (*User, error) {
 	if reviewedBy.Valid {
 		id := uuid.UUID(reviewedBy.Bytes)
 		u.ReviewedBy = &id
+	}
+	if requestedRole.Valid {
+		u.RequestedRole = requestedRole.String
 	}
 	if reviewedAt.Valid {
 		value := reviewedAt.Time

@@ -347,6 +347,37 @@ func TestRepositoryChangeStatusHistoryAndOutbox(t *testing.T) {
 	}
 }
 
+func TestRepositoryRequiresStagedCredentialsForNewApplicantApproval(t *testing.T) {
+	repo, pool := newTestRepository(t)
+	ctx := context.Background()
+	user := &User{Email: uniqueTestEmail(), FirstName: "Pending", LastName: "Lecturer", RequestedRole: RoleLecturer}
+	if err := repo.CreatePending(ctx, user); err != nil {
+		t.Fatalf("create applicant: %v", err)
+	}
+	t.Cleanup(func() { cleanupUser(t, pool, user.ID) })
+	admin := &User{Email: uniqueTestEmail(), FirstName: "Admin", LastName: "Reviewer"}
+	if err := repo.CreateApproved(ctx, admin, "test admin", nil); err != nil {
+		t.Fatalf("create reviewer: %v", err)
+	}
+	t.Cleanup(func() { cleanupUser(t, pool, admin.ID) })
+	approve := ChangeStatusInput{UserID: user.ID, ExpectedVersion: user.Version,
+		FromStatus: StatusPending, ToStatus: StatusApproved, ChangedBy: admin.ID,
+		EventType: EventUserApproved}
+	if _, err := repo.ChangeStatus(ctx, approve); err == nil {
+		t.Fatal("approved applicant before password staging")
+	}
+	if err := repo.MarkCredentialsStaged(ctx, user.ID); err != nil {
+		t.Fatalf("confirm password staging: %v", err)
+	}
+	approved, err := repo.ChangeStatus(ctx, approve)
+	if err != nil {
+		t.Fatalf("approve staged applicant: %v", err)
+	}
+	if !approved.CredentialsStaged || approved.RequestedRole != RoleLecturer {
+		t.Fatalf("lost staged credentials or requested role: %+v", approved)
+	}
+}
+
 func TestRepositoryListUsersFilters(t *testing.T) {
 	repo, pool := newTestRepository(t)
 	ctx := context.Background()

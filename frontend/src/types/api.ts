@@ -265,6 +265,7 @@ export type AdminUser = {
   email: string;
   first_name: string;
   last_name: string;
+  requested_role?: "STUDENT" | "LECTURER";
   registration_status: "pending" | "approved" | "rejected" | "suspended";
   version: number;
   created_at: string;

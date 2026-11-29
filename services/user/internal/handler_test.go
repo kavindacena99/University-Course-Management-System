@@ -168,8 +168,8 @@ func performJSON(
 func TestCreateUserSuccess(t *testing.T) {
 	service := &fakeUserService{
 		registerFn: func(_ context.Context, input RegisterInput) (*User, error) {
-			if input.Email != "student@example.com" {
-				t.Fatalf("unexpected email %q", input.Email)
+			if input.Email != "student@example.com" || input.Role != RoleStudent || input.Password != "StrongPass1!" {
+				t.Fatalf("unexpected registration fields: email=%q role=%q", input.Email, input.Role)
 			}
 			return &User{
 				ID:                 uuid.New(),
@@ -186,7 +186,7 @@ func TestCreateUserSuccess(t *testing.T) {
 
 	router := testRouter(service, nil, "")
 	recorder := performJSON(router, http.MethodPost, "/api/v1/users",
-		`{"email":"student@example.com","first_name":"Test","last_name":"Student"}`)
+		`{"email":"student@example.com","first_name":"Test","last_name":"Student","role":"STUDENT","password":"StrongPass1!"}`)
 
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("expected %d, got %d: %s",
@@ -244,7 +244,7 @@ func TestCreateUserRejectsUnknownFields(t *testing.T) {
 
 	router := testRouter(service, nil, "")
 	recorder := performJSON(router, http.MethodPost, "/api/v1/users",
-		`{"email":"student@example.com","first_name":"Test","last_name":"Student","role":"ADMIN"}`)
+		`{"email":"student@example.com","first_name":"Test","last_name":"Student","role":"STUDENT","password":"StrongPass1!","is_admin":true}`)
 
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("expected %d, got %d: %s",
