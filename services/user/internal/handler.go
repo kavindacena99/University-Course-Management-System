@@ -89,6 +89,8 @@ type createUserRequest struct {
 	Email     string `json:"email"`
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
+	Role      string `json:"role"`
+	Password  string `json:"password"`
 }
 
 func (h *Handler) Create(c *gin.Context) {
@@ -101,6 +103,8 @@ func (h *Handler) Create(c *gin.Context) {
 		Email:     req.Email,
 		FirstName: req.FirstName,
 		LastName:  req.LastName,
+		Role:      req.Role,
+		Password:  req.Password,
 	})
 	if err != nil {
 		h.respondError(c, err)

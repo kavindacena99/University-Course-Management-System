@@ -16,7 +16,7 @@ export async function logout(): Promise<void> {
   endSession();
 }
 
-export function registerUser(input: { email: string; first_name: string; last_name: string }) {
+export function registerUser(input: { email: string; first_name: string; last_name: string; role: "STUDENT" | "LECTURER"; password: string }) {
   return apiRequest<{ user: UserSummary }>("/api/v1/users", {
     method: "POST",
     body: JSON.stringify(input),

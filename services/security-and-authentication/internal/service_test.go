@@ -13,6 +13,70 @@ import (
 
 const testPassword = "StrongPass1!"
 
+func TestStagedLecturerRegistrationRequiresApprovalAndActivation(t *testing.T) {
+	service, _, pool, notifications := newTestAuthService(t)
+	ctx := context.Background()
+	input := ProvisionUserInput{
+		UserID: uuid.New(), Email: uniqueTestEmail(), FirstName: "New", LastName: "Lecturer",
+		Version: 1, Password: testPassword, Roles: []string{RoleLecturer},
+	}
+	user, err := service.StageRegistration(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanupAuthUser(t, pool, input.UserID) })
+	if user.RegistrationStatus != StatusPending || !user.Disabled || user.ActivatedAt != nil || len(user.Roles) != 0 {
+		t.Fatalf("staged applicant has access: %+v", user)
+	}
+	if _, err := service.Login(ctx, LoginInput{Email: input.Email, Password: testPassword}); !errors.Is(err, ErrAccountUnavailable) {
+		t.Fatalf("pending login should be denied, got %v", err)
+	}
+	if _, err := service.StageRegistration(ctx, ProvisionUserInput{
+		UserID: input.UserID, Email: input.Email, FirstName: input.FirstName, LastName: input.LastName,
+		Version: 1, Password: testPassword, Roles: []string{RoleLecturer},
+	}); err != nil {
+		t.Fatalf("idempotent retry: %v", err)
+	}
+	if _, err := service.StageRegistration(ctx, ProvisionUserInput{
+		UserID: input.UserID, Email: input.Email, FirstName: input.FirstName, LastName: input.LastName,
+		Version: 1, Password: "AnotherPass1!", Roles: []string{RoleLecturer},
+	}); !errors.Is(err, ErrEmailTaken) {
+		t.Fatalf("password replacement was allowed: %v", err)
+	}
+	if _, err := service.StageRegistration(ctx, ProvisionUserInput{
+		UserID: uuid.New(), Email: uniqueTestEmail(), FirstName: "Wrong", LastName: "Role",
+		Version: 1, Password: testPassword, Roles: []string{RoleAdmin},
+	}); err == nil {
+		t.Fatal("public registration accepted ADMIN")
+	}
+
+	eventID := uuid.New()
+	t.Cleanup(func() { cleanupInboxEvent(t, pool, eventID) })
+	_, err = service.ProcessUserEvent(ctx, UserEvent{
+		EventID: eventID, EventType: EventUserApproved, OccurredAt: time.Now().UTC(),
+		User: UserEventPayload{UserID: input.UserID, Email: input.Email,
+			FirstName: input.FirstName, LastName: input.LastName, RequestedRole: RoleLecturer,
+			RegistrationStatus: StatusApproved, Version: 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := notifications.activation()
+	if token == "" {
+		t.Fatal("approval did not send activation token")
+	}
+	if _, err := service.Login(ctx, LoginInput{Email: input.Email, Password: testPassword}); !errors.Is(err, ErrAccountNotActivated) {
+		t.Fatalf("unactivated login should be denied, got %v", err)
+	}
+	activated, err := service.Activate(ctx, token, "")
+	if err != nil || !activated.HasRole(RoleLecturer) || activated.HasRole(RoleStudent) {
+		t.Fatalf("activation did not preserve requested lecturer role: %v, %v", activated, err)
+	}
+	if _, err := service.Login(ctx, LoginInput{Email: input.Email, Password: testPassword}); err != nil {
+		t.Fatalf("registration password did not work after activation: %v", err)
+	}
+}
+
 func TestLecturerEligibilityUsesActiveRoleState(t *testing.T) {
 	service, _, pool, _ := newTestAuthService(t)
 	ctx := context.Background()

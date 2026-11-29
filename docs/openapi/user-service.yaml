@@ -18,7 +18,7 @@ paths:
   /api/v1/users:
     post:
       summary: Register a user
-      description: Creates a user with pending status. Rate limited.
+      description: Creates a pending student or lecturer with a staged password. Admin approval and email activation are required before sign-in. Rate limited.
       security: []
       tags: [Registration]
       requestBody:
@@ -27,7 +27,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [email, first_name, last_name]
+              required: [email, first_name, last_name, role, password]
               properties:
                 email:
                   type: string
@@ -36,6 +36,14 @@ paths:
                   type: string
                 last_name:
                   type: string
+                role:
+                  type: string
+                  enum: [STUDENT, LECTURER]
+                password:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 128
       responses:
         '201':
           description: User created
@@ -570,6 +578,12 @@ components:
           type: string
         last_name:
           type: string
+        requested_role:
+          type: string
+          enum: [STUDENT, LECTURER]
+        credentials_staged:
+          type: boolean
+          description: Whether the Authentication Service has confirmed the applicant password hash. New applicants cannot be approved until true.
         registration_status:
           type: string
           enum: [pending, approved, rejected, suspended]

@@ -189,6 +189,7 @@ type UserEventPayload struct {
 	Email              string             `json:"email"`
 	FirstName          string             `json:"first_name"`
 	LastName           string             `json:"last_name"`
+	RequestedRole      string             `json:"requested_role,omitempty"`
 	RegistrationStatus RegistrationStatus `json:"registration_status"`
 	Version            int64              `json:"version"`
 }

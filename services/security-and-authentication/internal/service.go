@@ -30,6 +30,7 @@ type Store interface {
 	CreatePasswordResetToken(ctx context.Context, userID uuid.UUID, tokenHash []byte, expiresAt time.Time) error
 	ConsumeActionTokenAndSetPassword(ctx context.Context, tokenHash []byte, purpose string, newPasswordHash string, now time.Time) (*AuthUser, error)
 	ProvisionUser(ctx context.Context, input ProvisionUserInput, passwordHash string) (*AuthUser, error)
+	StageRegistration(ctx context.Context, input ProvisionUserInput, passwordHash string) (*AuthUser, error)
 	ListRoles(ctx context.Context) ([]Role, error)
 	ListPermissions(ctx context.Context) ([]Permission, error)
 	GetRolePermissions(ctx context.Context, roleCode string) ([]string, error)
@@ -382,13 +383,16 @@ func (s *Service) Activate(ctx context.Context, token, password string) (*AuthUs
 	if token == "" || len(token) > 512 {
 		return nil, ErrActionTokenInvalid
 	}
-	if err := ValidatePasswordPolicy(password); err != nil {
-		return nil, err
-	}
-
-	passwordHash, err := s.hasher.Hash(password)
-	if err != nil {
-		return nil, fmt.Errorf("hash password: %w", err)
+	passwordHash := ""
+	if password != "" {
+		if err := ValidatePasswordPolicy(password); err != nil {
+			return nil, err
+		}
+		var err error
+		passwordHash, err = s.hasher.Hash(password)
+		if err != nil {
+			return nil, fmt.Errorf("hash password: %w", err)
+		}
 	}
 
 	return s.store.ConsumeActionTokenAndSetPassword(
@@ -557,6 +561,40 @@ func (s *Service) ProvisionUser(
 	input.Roles = roles
 
 	return s.store.ProvisionUser(ctx, input, passwordHash)
+}
+
+func (s *Service) StageRegistration(ctx context.Context, input ProvisionUserInput) (*AuthUser, error) {
+	if input.UserID == uuid.Nil || input.Version < 1 {
+		return nil, newValidationError("user_id", "must identify a pending user")
+	}
+	if !validEmail(normalizeEmail(input.Email)) {
+		return nil, newValidationError("email", "must be a valid email address")
+	}
+	if _, err := validateName("first_name", input.FirstName); err != nil {
+		return nil, err
+	}
+	if _, err := validateName("last_name", input.LastName); err != nil {
+		return nil, err
+	}
+	if len(input.Roles) != 1 || (input.Roles[0] != RoleStudent && input.Roles[0] != RoleLecturer) {
+		return nil, newValidationError("role", "must be STUDENT or LECTURER")
+	}
+	if err := ValidatePasswordPolicy(input.Password); err != nil {
+		return nil, err
+	}
+	passwordHash, err := s.hasher.Hash(input.Password)
+	if err != nil {
+		return nil, fmt.Errorf("hash registration password: %w", err)
+	}
+	user, err := s.store.StageRegistration(ctx, input, passwordHash)
+	if err != nil {
+		return nil, err
+	}
+	matches, err := s.hasher.Verify(input.Password, user.PasswordHash)
+	if err != nil || !matches {
+		return nil, ErrEmailTaken
+	}
+	return user, nil
 }
 
 func (s *Service) ProcessUserEvent(

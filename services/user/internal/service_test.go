@@ -14,6 +14,7 @@ import (
 type fakeStore struct {
 	pingFn           func(context.Context) error
 	createPendingFn  func(context.Context, *User) error
+	markStagedFn     func(context.Context, uuid.UUID) error
 	createApprovedFn func(context.Context, *User, string, *uuid.UUID) error
 	getByIDFn        func(context.Context, uuid.UUID) (*User, error)
 	getByEmailFn     func(context.Context, string) (*User, error)
@@ -35,6 +36,13 @@ func (f *fakeStore) CreatePending(ctx context.Context, u *User) error {
 		return errors.New("unexpected CreatePending call")
 	}
 	return f.createPendingFn(ctx, u)
+}
+
+func (f *fakeStore) MarkCredentialsStaged(ctx context.Context, id uuid.UUID) error {
+	if f.markStagedFn != nil {
+		return f.markStagedFn(ctx, id)
+	}
+	return nil
 }
 
 func (f *fakeStore) CreateApproved(ctx context.Context, u *User, reason string, reviewer *uuid.UUID) error {
@@ -100,6 +108,13 @@ func (f *fakeProvisioner) ProvisionAdmin(_ context.Context, u *User, password st
 	return f.err
 }
 
+func (f *fakeProvisioner) ProvisionPending(_ context.Context, u *User, password string) error {
+	f.calls++
+	f.user = u
+	f.pass = password
+	return f.err
+}
+
 func TestServiceRegisterNormalizesInput(t *testing.T) {
 	var created *User
 	store := &fakeStore{
@@ -112,12 +127,15 @@ func TestServiceRegisterNormalizesInput(t *testing.T) {
 			return nil
 		},
 	}
-	service := NewService(store, nil)
+	provisioner := &fakeProvisioner{}
+	service := NewService(store, provisioner)
 
 	u, err := service.Register(context.Background(), RegisterInput{
 		Email:     "  Student@Example.COM ",
 		FirstName: "  Test ",
 		LastName:  " Student  ",
+		Role:      RoleLecturer,
+		Password:  "StrongPass1!",
 	})
 	if err != nil {
 		t.Fatalf("register user: %v", err)
@@ -134,15 +152,20 @@ func TestServiceRegisterNormalizesInput(t *testing.T) {
 	if u.RegistrationStatus != StatusPending {
 		t.Fatalf("status = %q", u.RegistrationStatus)
 	}
+	if u.RequestedRole != RoleLecturer || provisioner.calls != 1 || provisioner.pass != "StrongPass1!" {
+		t.Fatal("lecturer role and password must be staged while account remains pending")
+	}
 }
 
 func TestServiceRegisterValidation(t *testing.T) {
-	service := NewService(&fakeStore{}, nil)
+	service := NewService(&fakeStore{}, &fakeProvisioner{})
 
 	cases := []RegisterInput{
-		{Email: "not-an-email", FirstName: "Test", LastName: "Student"},
-		{Email: "student@example.com", FirstName: "   ", LastName: "Student"},
-		{Email: "student@example.com", FirstName: "Test", LastName: strings.Repeat("a", 101)},
+		{Email: "not-an-email", FirstName: "Test", LastName: "Student", Role: RoleStudent, Password: "StrongPass1!"},
+		{Email: "student@example.com", FirstName: "   ", LastName: "Student", Role: RoleStudent, Password: "StrongPass1!"},
+		{Email: "student@example.com", FirstName: "Test", LastName: strings.Repeat("a", 101), Role: RoleStudent, Password: "StrongPass1!"},
+		{Email: "student@example.com", FirstName: "Test", LastName: "Student", Role: RoleAdmin, Password: "StrongPass1!"},
+		{Email: "student@example.com", FirstName: "Test", LastName: "Student", Role: RoleStudent, Password: "weak"},
 	}
 
 	for _, input := range cases {
@@ -151,6 +174,49 @@ func TestServiceRegisterValidation(t *testing.T) {
 		if !errors.As(err, &validation) {
 			t.Fatalf("expected validation error for %+v, got %v", input, err)
 		}
+	}
+}
+
+func TestRegisterCanResumePendingCredentialStaging(t *testing.T) {
+	existing := &User{ID: uuid.New(), Email: "student@example.com", FirstName: "Test",
+		LastName: "Student", RequestedRole: RoleStudent, RegistrationStatus: StatusPending, Version: 1}
+	store := &fakeStore{
+		createPendingFn: func(context.Context, *User) error { return ErrEmailTaken },
+		getByEmailFn:    func(context.Context, string) (*User, error) { return existing, nil },
+	}
+	provisioner := &fakeProvisioner{}
+	result, err := NewService(store, provisioner).Register(context.Background(), RegisterInput{
+		Email: "student@example.com", FirstName: "Test", LastName: "Student",
+		Role: RoleStudent, Password: "StrongPass1!",
+	})
+	if err != nil || result.ID != existing.ID || provisioner.calls != 1 {
+		t.Fatalf("pending registration retry failed: user=%+v err=%v", result, err)
+	}
+	if _, err := NewService(store, provisioner).Register(context.Background(), RegisterInput{
+		Email: "student@example.com", FirstName: "Test", LastName: "Student",
+		Role: RoleLecturer, Password: "StrongPass1!",
+	}); !errors.Is(err, ErrEmailTaken) {
+		t.Fatalf("role-changing retry was allowed: %v", err)
+	}
+}
+
+func TestApprovalWaitsForCredentialStaging(t *testing.T) {
+	applicant := &User{ID: uuid.New(), Email: "lecturer@example.com", RequestedRole: RoleLecturer,
+		RegistrationStatus: StatusPending, Version: 1}
+	store := &fakeStore{
+		getByIDFn: func(context.Context, uuid.UUID) (*User, error) { return applicant, nil },
+		changeStatusFn: func(context.Context, ChangeStatusInput) (*User, error) {
+			t.Fatal("approval reached store before credentials were staged")
+			return nil, nil
+		},
+	}
+	claims := &AccessClaims{RegisteredClaims: jwt.RegisteredClaims{Subject: uuid.NewString()}}
+	_, err := NewService(store, nil).ChangeStatus(context.Background(), claims, ChangeStatusRequest{
+		UserID: applicant.ID, Action: ActionApprove, ExpectedVersion: 1,
+	})
+	var validation *ValidationError
+	if !errors.As(err, &validation) {
+		t.Fatalf("expected incomplete staging validation error, got %v", err)
 	}
 }
 

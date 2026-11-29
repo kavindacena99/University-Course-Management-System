@@ -42,6 +42,8 @@ type User struct {
 	Email              string             `json:"email"`
 	FirstName          string             `json:"first_name"`
 	LastName           string             `json:"last_name"`
+	RequestedRole      string             `json:"requested_role,omitempty"`
+	CredentialsStaged  bool               `json:"credentials_staged"`
 	RegistrationStatus RegistrationStatus `json:"registration_status"`
 	StatusReason       string             `json:"status_reason,omitempty"`
 	ReviewedBy         *uuid.UUID         `json:"reviewed_by,omitempty"`
@@ -108,6 +110,7 @@ type UserEventPayload struct {
 	Email              string             `json:"email"`
 	FirstName          string             `json:"first_name"`
 	LastName           string             `json:"last_name"`
+	RequestedRole      string             `json:"requested_role,omitempty"`
 	RegistrationStatus RegistrationStatus `json:"registration_status"`
 	Version            int64              `json:"version"`
 }
@@ -118,6 +121,7 @@ func NewUserEventPayload(u *User) UserEventPayload {
 		Email:              u.Email,
 		FirstName:          u.FirstName,
 		LastName:           u.LastName,
+		RequestedRole:      u.RequestedRole,
 		RegistrationStatus: u.RegistrationStatus,
 		Version:            u.Version,
 	}

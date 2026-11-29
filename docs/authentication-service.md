@@ -12,7 +12,7 @@ Database: `authentication_and_security`
 - Role and permission catalogs, role-permission mapping, and user roles.
 - Account activation, password change, and password reset.
 - Lockout, login rate limiting, and security audit events.
-- Internal provisioning and user-event ingestion from the User Service.
+- Internal pending credential staging, administrator provisioning, and user-event ingestion from the User Service.
 
 ## Authentication flows
 

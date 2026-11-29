@@ -607,6 +607,9 @@ func (r *Repository) ConsumeActionTokenAndSetPassword(
 	if user.RegistrationStatus != StatusApproved || user.Disabled {
 		return nil, ErrAccountUnavailable
 	}
+	if newPasswordHash == "" && (purpose != ActionTokenActivation || user.PasswordHash == "") {
+		return nil, ErrPasswordPolicy
+	}
 
 	activatedAt := "NOW()"
 	if purpose != ActionTokenActivation {
@@ -615,8 +618,8 @@ func (r *Repository) ConsumeActionTokenAndSetPassword(
 
 	_, err = tx.Exec(ctx, `
 		UPDATE auth_users
-		SET password_hash = $2,
-			password_updated_at = NOW(),
+		SET password_hash = COALESCE(NULLIF($2, ''), password_hash),
+			password_updated_at = CASE WHEN $2 = '' THEN password_updated_at ELSE NOW() END,
 			activated_at = `+activatedAt+`,
 			failed_login_attempts = 0,
 			locked_until = NULL,
@@ -742,6 +745,31 @@ func (r *Repository) ProvisionUser(
 		return nil, fmt.Errorf("commit provisioning transaction: %w", err)
 	}
 
+	return user, nil
+}
+
+// StageRegistration stores a password hash for an unapproved, inactive applicant.
+// Roles and sign-in remain unavailable until the reviewed User event arrives.
+func (r *Repository) StageRegistration(ctx context.Context, input ProvisionUserInput, passwordHash string) (*AuthUser, error) {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO auth_users (
+			user_id, email, first_name, last_name, registration_status,
+			user_version, password_hash, password_updated_at, disabled
+		) VALUES ($1, $2, $3, $4, 'pending', $5, $6, NOW(), TRUE)
+		ON CONFLICT (user_id) DO NOTHING
+	`, input.UserID, normalizeEmail(input.Email), input.FirstName, input.LastName,
+		input.Version, passwordHash)
+	if err != nil {
+		return nil, mapEmailConflict(err)
+	}
+	user, err := r.GetUserByID(ctx, input.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if user.RegistrationStatus != StatusPending || !user.Disabled || user.ActivatedAt != nil ||
+		user.Email != normalizeEmail(input.Email) || user.PasswordHash == "" {
+		return nil, ErrAccountUnavailable
+	}
 	return user, nil
 }
 
@@ -1179,7 +1207,11 @@ func (r *Repository) ProcessUserEvent(
 		}
 	}
 
-	if err := ensureDefaultRole(ctx, tx, event.User.UserID); err != nil {
+	role := event.User.RequestedRole
+	if role == "" {
+		role = RoleStudent
+	} // Older User events predate role selection.
+	if err := ensureDefaultRole(ctx, tx, event.User.UserID, role); err != nil {
 		return InboxResult{}, err
 	}
 
@@ -1192,7 +1224,7 @@ func (r *Repository) ProcessUserEvent(
 			return InboxResult{}, err
 		}
 
-		if user.PasswordHash == "" && user.ActivatedAt == nil {
+		if user.ActivatedAt == nil {
 			if _, err := tx.Exec(ctx, `
 				DELETE FROM auth_action_tokens
 				WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL
@@ -1523,7 +1555,7 @@ func uuidOrNil(value uuid.UUID) *uuid.UUID {
 	return &value
 }
 
-func ensureDefaultRole(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+func ensureDefaultRole(ctx context.Context, tx pgx.Tx, userID uuid.UUID, role string) error {
 	var count int
 	if err := tx.QueryRow(ctx, `
 		SELECT COUNT(*) FROM auth_user_roles WHERE user_id = $1
@@ -1538,7 +1570,7 @@ func ensureDefaultRole(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 		INSERT INTO auth_user_roles (user_id, role_code)
 		VALUES ($1, $2)
 		ON CONFLICT DO NOTHING
-	`, userID, RoleStudent); err != nil {
+	`, userID, role); err != nil {
 		return fmt.Errorf("grant default role: %w", err)
 	}
 	return nil
@@ -1636,6 +1668,10 @@ func validateUserEvent(event UserEvent) error {
 	}
 	if !event.User.RegistrationStatus.Valid() {
 		return fmt.Errorf("invalid registration status")
+	}
+	if event.User.RequestedRole != "" && event.User.RequestedRole != RoleStudent &&
+		event.User.RequestedRole != RoleLecturer {
+		return fmt.Errorf("invalid requested role")
 	}
 	if normalizeEmail(event.User.Email) == "" {
 		return fmt.Errorf("user email is required")
