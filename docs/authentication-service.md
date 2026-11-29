@@ -169,3 +169,29 @@ See `services/security-and-authentication/.env.example`. Important values:
 - `USER_SERVICE_INTERNAL_URL` and `USER_ELIGIBILITY_TIMEOUT`
 - `NOTIFICATIONS_MODE` and `NOTIFICATIONS_FILE_PATH`
 - `AUTH_MAX_FAILED_LOGIN_ATTEMPTS` and lockout durations
+
+### Local DEV activation
+
+Admin approval changes the User Service registration status and sends an
+activation notification. It does not activate the Auth account. The applicant
+must open the activation link before signing in with the password chosen at
+registration. Older accounts can set a password on that activation page.
+
+DEV uses `NOTIFICATIONS_MODE=file`; it does not send email. On the developer's
+machine, retrieve the most recent activation link for the applicant from the
+running Auth container with PowerShell:
+
+```powershell
+$accountEmail = 'student@example.com'
+$notice = docker exec platform-dev-auth-1 cat var/notifications.log |
+  ForEach-Object { $_ | ConvertFrom-Json } |
+  Where-Object { $_.type -eq 'activation' -and $_.email -eq $accountEmail } |
+  Sort-Object timestamp | Select-Object -Last 1
+$notice.link
+```
+
+Replace the email with the applicant's address. Open the returned URL in the
+DEV browser and submit the activation form. Treat the link as a secret and do
+not commit or share the notification file. If `$notice` is empty, confirm that
+the approval event was delivered to Auth; check the User Service outbox and
+Auth service logs.

@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSession } from "../session";
+import { RequestError } from "../services/api";
 import UniversityIllustration from "./UniversityIllustration";
 
 const assetPathPrefix = "/assets";
@@ -13,6 +14,7 @@ type Notice = {
 export default function Login() {
   const [notice, setNotice] = useState<Notice>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [activationNeeded, setActivationNeeded] = useState(false);
   const navigate = useNavigate();
   const { signIn } = useSession();
 
@@ -28,6 +30,7 @@ export default function Login() {
     }
 
     setSubmitting(true);
+    setActivationNeeded(false);
     try {
       const user = await signIn(email, password);
       setNotice({
@@ -42,6 +45,7 @@ export default function Login() {
             : "/courses",
       );
     } catch (error) {
+      setActivationNeeded(error instanceof RequestError && error.code === "account_not_activated");
       setNotice({
         tone: "error",
         text: error instanceof Error ? error.message : "Sign-in failed.",
@@ -121,6 +125,11 @@ export default function Login() {
               aria-live="polite"
             >
               {notice?.text ?? ""}
+              {activationNeeded && (
+                <>
+                  {" "}<button className="text-button" type="button" onClick={() => navigate("/activate")}>Activate account</button>
+                </>
+              )}
             </div>
           </form>
 
